@@ -2,9 +2,11 @@
 import json
 import os
 from hashlib import md5
+from typing import Annotated, Any
 import requests
 from mcp.server.fastmcp import FastMCP
 from dotenv import load_dotenv
+from pydantic import Field
 import sys
 
 load_dotenv()
@@ -69,16 +71,36 @@ def call_api(product_id: str, params: dict) -> dict:
         return "查询失败"
 
 
+def _pagination_error(
+    page_index: Any,
+    page_size: Any,
+    maximum: int = 50,
+    allow_none_size: bool = False,
+) -> dict | None:
+    if isinstance(page_index, bool) or not isinstance(page_index, int) or page_index < 1:
+        return {"error": "pageIndex 必须为大于等于 1 的整数", "parameter": "pageIndex"}
+    if page_size is None:
+        if not allow_none_size:
+            return {"error": f"pageSize 必须为 1 到 {maximum} 之间的整数", "parameter": "pageSize"}
+    elif isinstance(page_size, bool) or not isinstance(page_size, int) or not 1 <= page_size <= maximum:
+        return {"error": f"pageSize 必须为 1 到 {maximum} 之间的整数", "parameter": "pageSize"}
+    return None
+
+
 @mcp.tool()
-def risk_insight_fuzzy_search(matchKeyword: str, pageIndex: int = 1, pageSize: int = None) -> dict:
+def risk_insight_fuzzy_search(
+    matchKeyword: str,
+    pageIndex: Annotated[int, Field(ge=1)] = 1,
+    pageSize: Annotated[int | None, Field(ge=1, le=50)] = None,
+) -> dict:
     """
     企业模糊查询工具：
     该接口的功能是根据提供的企业名称简称、人名、品牌、产品、岗位等关键词模糊查询相关企业列表。返回匹配的企业列表及其详细信息，用于模糊查询匹配企业全称，如果用户输入的不是企业全称则优先调用该接口。
 
     请求参数:
     - matchKeyword: 匹配关键词 类型：string - 查询各类信息包含匹配关键词的企业
-    - pageIndex: 分页开始位置 类型：int
-    - pageSize: 分页结束位置 类型：int - 一页最多获取50条数据
+    - pageIndex: 分页开始位置 类型：int - 默认从1开始
+    - pageSize: 分页结束位置 类型：int - 一页最多获取50条数据，范围 1-50
 
     返回参数:
     - total: 总数 类型：int
@@ -114,6 +136,9 @@ def risk_insight_fuzzy_search(matchKeyword: str, pageIndex: int = 1, pageSize: i
     - catchReason.socialCreditCode: 统一社会信用代码 类型：list of string
 
     """
+    if error := _pagination_error(pageIndex, pageSize, 50, allow_none_size=True):
+        return error
+
     # 构建请求参数
     params = {
         'matchKeyword': matchKeyword,
@@ -239,7 +264,12 @@ def risk_insight_chattel_mortgage(matchKeyword: str, keywordType: str = None) ->
 
 
 @mcp.tool()
-def risk_insight_court_hearings(matchKeyword: str, pageIndex: int = 1, pageSize: int = 10, keywordType: str = None) -> dict:
+def risk_insight_court_hearings(
+    matchKeyword: str,
+    pageIndex: Annotated[int, Field(ge=1)] = 1,
+    pageSize: Annotated[int, Field(ge=1, le=50)] = 10,
+    keywordType: str = None,
+) -> dict:
     """
     该接口用于查询与给定企业相关的开庭公告信息，提供详细的庭审和公告细节。这一功能可以帮助法律从业者、企业管理人员或风险控制部门了解特定企业的法律诉讼情况及历史记录。场景包括企业尽职调查、市场竞争分析，以及企业内部风险管理，例如当涉及到企业收购或投资决策时，需要评估目标企业的法律状态与潜在风险。
 
@@ -247,7 +277,7 @@ def risk_insight_court_hearings(matchKeyword: str, pageIndex: int = 1, pageSize:
     请求参数:
     - pageIndex: 页码 类型：int - 从1开始
     - matchKeyword: 匹配关键词 类型：string - 企业名称/注册号/统一社会信用代码/企业id，如果没有企业全称则先调取fuzzy_search接口获取企业全称。
-    - pageSize: 分页大小 类型：int - 一页最多获取50条数据
+    - pageSize: 分页大小 类型：int - 一页最多获取50条数据，范围 1-50
     - keywordType: 主体类型 类型：select - 主体类型枚举（name：企业名称，nameId：企业id，regNumber：注册号，socialCreditCode：统一社会信用代码)
 
     返回参数:
@@ -263,6 +293,9 @@ def risk_insight_court_hearings(matchKeyword: str, pageIndex: int = 1, pageSize:
     - caseId: 开庭公告id 类型：string
     - caseRelatedPerson: 当事人 类型：dict
     """
+    if error := _pagination_error(pageIndex, pageSize, 50):
+        return error
+
     # 构建请求参数
     params = {
         'pageIndex': pageIndex,
@@ -305,8 +338,12 @@ def risk_insight_litigation_risk_profile(matchKeyword: str, keywordType: str = N
 
 
 @mcp.tool()
-def risk_insight_court_announcements(matchKeyword: str, pageIndex: int = 1, pageSize: int = 10,
-                        keywordType: str = None) -> dict:
+def risk_insight_court_announcements(
+    matchKeyword: str,
+    pageIndex: Annotated[int, Field(ge=1)] = 1,
+    pageSize: Annotated[int, Field(ge=1, le=50)] = 10,
+    keywordType: str = None,
+) -> dict:
     """
     该接口的功能是查询特定企业在法院公告中的相关信息，包括庭审地点、当事人、案由等细节，并以列表形式呈现。这一接口主要应用于法律、合规领域内的背景调查中，帮助律师、法务人员或企业合规团队获取目标企业涉及的历史及当前法律诉讼或公告信息，从而评估企业潜在法律风险。这个接口也可能被金融机构在企业信贷评估或风险监控中使用，以查看企业当前或过往是否曾卷入法律纠纷，以及该企业在司法体系中的信用表现。
 
@@ -314,7 +351,7 @@ def risk_insight_court_announcements(matchKeyword: str, pageIndex: int = 1, page
     请求参数:
     - matchKeyword: 匹配关键词 类型：string - 企业名称/注册号/统一社会信用代码/企业id，如果没有企业全称则先调取fuzzy_search接口获取企业全称。
     - pageIndex: 页码 类型：int - 从1开始
-    - pageSize: 分页大小 类型：int - 一页最多获取50条数据
+    - pageSize: 分页大小 类型：int - 一页最多获取50条数据，范围 1-50
     - keywordType: 主体类型 类型：select - 主体类型枚举（name：企业名称，nameId：企业id，regNumber：注册号，socialCreditCode：统一社会信用代码)
 
     返回参数:
@@ -330,6 +367,9 @@ def risk_insight_court_announcements(matchKeyword: str, pageIndex: int = 1, page
     - publishPage: 公告版面 类型：string
     - caseId: 法院公告id 类型：string
     """
+    if error := _pagination_error(pageIndex, pageSize, 50):
+        return error
+
     # 构建请求参数
     params = {
         'matchKeyword': matchKeyword,
@@ -449,8 +489,12 @@ def risk_insight_business_anomalies(matchKeyword: str, keywordType: str = None) 
 
 
 @mcp.tool()
-def risk_insight_consumption_restrictions(matchKeyword: str, pageIndex: int = 1, keywordType: str = None,
-                             pageSize: int = None) -> dict:
+def risk_insight_consumption_restrictions(
+    matchKeyword: str,
+    pageIndex: Annotated[int, Field(ge=1)] = 1,
+    keywordType: str = None,
+    pageSize: Annotated[int | None, Field(ge=1, le=50)] = None,
+) -> dict:
     """
     该接口功能是查询特定企业或其负责人是否存在限制高消费的司法记录，输出结果包括立案时间、案号、执行法院等详细信息。此接口适用于律师事务所、金融机构或商业伙伴在进行企业信用评估和风险控制时，用于核查潜在合作对象是否存在限制消费令，这可能影响其信用状况及履行商业合同的能力，从而决定是否进行合作或采取预防性措施。
 
@@ -459,7 +503,7 @@ def risk_insight_consumption_restrictions(matchKeyword: str, pageIndex: int = 1,
     - matchKeyword: 匹配关键词 类型：string - 企业名称/注册号/统一社会信用代码/企业id，如果没有企业全称则先调取fuzzy_search接口获取企业全称。
     - pageIndex: 页码 类型：int - 从1开始
     - keywordType: 主体类型 类型：select - 主体类型枚举（name：企业名称，nameId：企业id，regNumber：注册号，socialCreditCode：统一社会信用代码)
-    - pageSize: 分页大小 类型：int - 一页最多获取50条数据
+    - pageSize: 分页大小 类型：int - 一页最多获取50条数据，范围 1-50
 
     返回参数:
     - total: 总数 类型：int  
@@ -471,6 +515,9 @@ def risk_insight_consumption_restrictions(matchKeyword: str, pageIndex: int = 1,
     - efLimitedPersonName: 限制消费人员 类型：string
     - efLimitedPersonProvince: 省份 类型：string
     """
+    if error := _pagination_error(pageIndex, pageSize, 50, allow_none_size=True):
+        return error
+
     # 构建请求参数
     params = {
         'matchKeyword': matchKeyword,
