@@ -23,7 +23,16 @@ class PaginationTests(TestCase):
         ("risk_insight_court_hearings", {"matchKeyword": "测试企业"}, "66a0e123bc2d198e864482c4", 50),
         ("risk_insight_court_announcements", {"matchKeyword": "测试企业"}, "669f997d0839b73a327efb4f", 50),
         ("risk_insight_consumption_restrictions", {"matchKeyword": "测试企业"}, "669e3087d6e30dd7e6d03e55", 50),
+        ("risk_insight_tax_arrears", {"matchKeyword": "测试企业"}, "66a2480300a6ab89702c993a", 50),
     )
+
+    def test_bankruptcy_tool_registered(self) -> None:
+        tools = {tool.name for tool in asyncio.run(server.mcp.list_tools())}
+        self.assertIn("risk_insight_bankruptcy", tools)
+        with patch.object(server, "call_api", return_value={"brCount": 0, "brDetailList": []}) as call:
+            res = server.risk_insight_bankruptcy("测试企业", keywordType="name")
+        self.assertEqual(res, {"brCount": 0, "brDetailList": []})
+        self.assertEqual(call.call_args.args[0], "66a0e1672a48e767de32be6a")
 
     def test_pagination_bounds_and_validation(self) -> None:
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}

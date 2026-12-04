@@ -61,13 +61,20 @@ def call_api(product_id: str, params: dict) -> dict:
     # 调用API
     url = f'https://console.handaas.com/api/v1/integrator/call_api/{INTEGRATOR_ID}'
     try:
-        response = requests.post(url, data=call_params)
+        response = requests.post(url, data=call_params, timeout=30)
         if response.status_code == 200:
-            response_json = response.json()
+            try:
+                response_json = response.json()
+            except ValueError:
+                return "查询失败：上游返回非 JSON 响应"
+            if not isinstance(response_json, dict):
+                return "查询失败：上游返回非对象响应"
             return response_json.get("data", None) or response_json.get("msgCN", None) or response_json
         else:
             return f"接口调用失败，状态码：{response.status_code}"
-    except Exception as e:
+    except requests.Timeout:
+        return "查询失败：上游请求超时"
+    except Exception:
         return "查询失败"
 
 
@@ -531,6 +538,51 @@ def risk_insight_consumption_restrictions(
 
     # 调用API
     return call_api('669e3087d6e30dd7e6d03e55', params)
+
+
+@mcp.tool()
+def risk_insight_tax_arrears(
+    matchKeyword: str,
+    pageIndex: Annotated[int, Field(ge=1)] = 1,
+    pageSize: Annotated[int, Field(ge=1, le=50)] = 10,
+    keywordType: str = None,
+) -> dict:
+    """
+    查询企业欠税公告记录，包括欠税税种、欠税余额、当前新发生欠税、发布税务机关、当前/历史状态与发布时间。
+
+    请求参数:
+    - matchKeyword: 企业名称 / 注册号 / 统一社会信用代码 / 企业 id
+    - pageIndex: 页码，从 1 开始
+    - pageSize: 分页大小，范围 1-50
+    - keywordType: 主体类型枚举（name/nameId/regNumber/socialCreditCode）
+    """
+    if error := _pagination_error(pageIndex, pageSize, 50):
+        return error
+    params = {
+        'matchKeyword': matchKeyword,
+        'pageIndex': pageIndex,
+        'pageSize': pageSize,
+        'keywordType': keywordType,
+    }
+    params = {k: v for k, v in params.items() if v is not None}
+    return call_api('66a2480300a6ab89702c993a', params)
+
+
+@mcp.tool()
+def risk_insight_bankruptcy(matchKeyword: str, keywordType: str = None) -> dict:
+    """
+    查询企业破产重整记录（案件数量、破产重整明细、申请/被申请人、经办法院、管理人、公开日期）。
+
+    请求参数:
+    - matchKeyword: 企业名称 / 注册号 / 统一社会信用代码 / 企业 id
+    - keywordType: 主体类型枚举（name/nameId/regNumber/socialCreditCode）
+    """
+    params = {
+        'matchKeyword': matchKeyword,
+        'keywordType': keywordType,
+    }
+    params = {k: v for k, v in params.items() if v is not None}
+    return call_api('66a0e1672a48e767de32be6a', params)
 
 
 if __name__ == "__main__":
