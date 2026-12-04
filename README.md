@@ -11,6 +11,8 @@
 - 🚫 经营异常名录查询
 - 💰 行政处罚信息查询
 - ⚖️ 司法案件信息查询
+- 🧾 企业欠税公告查询
+- ⚖️ 企业破产重整记录查询
 
 ## 环境要求
 
@@ -344,6 +346,33 @@ python server/mcp_server.py streamable-http
 - `riskScore`: 风险评分
 - `riskLevel`: 风险等级
 
+### 12. risk_insight_tax_arrears
+**功能**: 企业欠税公告查询
+
+查询企业欠税公告记录，包括欠税税种、欠税余额、当前新发生欠税、发布税务机关、当前/历史状态与发布时间。
+
+**参数**:
+- `matchKeyword` (必需): 匹配关键词 - 企业名称/注册号/统一社会信用代码/企业id
+- `pageIndex` (可选): 页码 - 从1开始，默认1
+- `pageSize` (可选): 分页大小 - 一页最多获取50条数据，默认10
+- `keywordType` (可选): 主体类型 - name：企业名称，nameId：企业id，regNumber：注册号，socialCreditCode：统一社会信用代码
+
+**返回值**:
+- `total`: 总数
+- `resultList`: 欠税公告明细列表
+
+### 13. risk_insight_bankruptcy
+**功能**: 企业破产重整记录查询
+
+查询企业破产重整记录，包含案件数量、申请人/被申请人、经办法院、管理人及公开日期等信息。
+
+**参数**:
+- `matchKeyword` (必需): 匹配关键词 - 企业名称/注册号/统一社会信用代码/企业id
+- `keywordType` (可选): 主体类型 - name：企业名称，nameId：企业id，regNumber：注册号，socialCreditCode：统一社会信用代码
+
+**返回值**:
+- 企业破产重整案件统计及明细列表
+
 ## 使用场景
 
 1. **金融贷款审批**: 银行或金融机构评估借款企业的合规风险
@@ -417,3 +446,9 @@ python server/mcp_server.py streamable-http
 2. 分析阿里巴巴集团的整体风险评分情况
 3. 抖音的企业风险评分是多少？
 4. 评估某企业的入驻风险等级
+
+### risk_insight_tax_arrears (企业欠税公告查询)
+1. 查询某企业是否存在欠税公告记录
+
+### risk_insight_bankruptcy (企业破产重整记录查询)
+1. 查询某企业是否有破产重整案件信息
