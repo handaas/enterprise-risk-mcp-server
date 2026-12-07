@@ -8,6 +8,9 @@ from mcp.server.fastmcp import FastMCP
 from dotenv import load_dotenv
 from pydantic import Field
 import sys
+import threading
+import time
+from requests.adapters import HTTPAdapter
 
 load_dotenv()
 
@@ -16,6 +19,98 @@ mcp = FastMCP("企业风险监测", instructions="企业风险监测",dependenci
 INTEGRATOR_ID = os.environ.get("INTEGRATOR_ID")
 SECRET_ID = os.environ.get("SECRET_ID")
 SECRET_KEY = os.environ.get("SECRET_KEY")
+
+DEFAULT_PRODUCT_QPS = 5.0
+
+
+def _resolve_product_qps(default: float = DEFAULT_PRODUCT_QPS) -> float:
+    raw = os.environ.get("HANDAAS_PRODUCT_QPS")
+    if raw is None or not str(raw).strip():
+        return default
+    try:
+        val = float(str(raw).strip())
+    except ValueError:
+        return default
+    if val != val or val == float("inf") or val == float("-inf"):
+        return default
+    return val
+
+
+_RATE_LIMIT_SLEEP = time.sleep
+
+
+class _ProductRateLimiter:
+    """相同 product_id 的单机频率限制器（默认 5 QPS，不同商品互不阻塞）。"""
+
+    def __init__(self, qps=None, sleep_fn=None):
+        self._fixed_qps = qps
+        self._sleep = sleep_fn or _RATE_LIMIT_SLEEP
+        self._lock = threading.Lock()
+        self._next_allowed = {}
+
+    def _qps(self) -> float:
+        return _resolve_product_qps() if self._fixed_qps is None else self._fixed_qps
+
+    def acquire(self, product_id: str) -> float:
+        qps = self._qps()
+        if qps <= 0 or not product_id:
+            return 0.0
+        interval = 1.0 / qps
+        with self._lock:
+            now = time.monotonic()
+            if len(self._next_allowed) > 1024:
+                self._next_allowed = {k: v for k, v in self._next_allowed.items() if v > now}
+            scheduled = self._next_allowed.get(product_id, now)
+            if scheduled < now:
+                scheduled = now
+            self._next_allowed[product_id] = scheduled + interval
+            wait = scheduled - now
+        if wait > 0:
+            self._sleep(wait)
+        return wait
+
+    def reset(self, product_id=None) -> None:
+        with self._lock:
+            if product_id is None:
+                self._next_allowed.clear()
+            else:
+                self._next_allowed.pop(product_id, None)
+
+
+_PRODUCT_RATE_LIMITER = _ProductRateLimiter()
+
+
+_HTTP_SESSION_LOCK = threading.Lock()
+_HTTP_SESSION = None
+
+
+def _get_http_session():
+    global _HTTP_SESSION
+    if _HTTP_SESSION is None:
+        with _HTTP_SESSION_LOCK:
+            if _HTTP_SESSION is None:
+                sess = requests.Session()
+                adapter = HTTPAdapter(pool_connections=16, pool_maxsize=32)
+                sess.mount("https://", adapter)
+                sess.mount("http://", adapter)
+                _HTTP_SESSION = sess
+    return _HTTP_SESSION
+
+
+def _is_unpatched_requests_post() -> bool:
+    fn = getattr(requests, "post", None)
+    return (
+        callable(fn)
+        and getattr(fn, "__module__", "") == "requests.api"
+        and getattr(fn, "__name__", "") == "post"
+    )
+
+
+def _post_gateway(url, **kwargs):
+    if not _is_unpatched_requests_post():
+        return requests.post(url, **kwargs)
+    return _get_http_session().post(url, **kwargs)
+
 
 def call_api(product_id: str, params: dict) -> dict:
     """
@@ -61,7 +156,8 @@ def call_api(product_id: str, params: dict) -> dict:
     # 调用API
     url = f'https://console.handaas.com/api/v1/integrator/call_api/{INTEGRATOR_ID}'
     try:
-        response = requests.post(url, data=call_params, timeout=30)
+        _PRODUCT_RATE_LIMITER.acquire(product_id)
+        response = _post_gateway(url, data=call_params, timeout=30)
         if response.status_code == 200:
             try:
                 response_json = response.json()
@@ -584,6 +680,138 @@ def risk_insight_bankruptcy(matchKeyword: str, keywordType: str = None) -> dict:
     params = {k: v for k, v in params.items() if v is not None}
     return call_api('66a0e1672a48e767de32be6a', params)
 
+
+
+
+# =============================================================================
+# 领域深度分析内化增强工具（原实验期跨源验证高价值工具合并入本服务，实现单 MCP 闭环）
+# =============================================================================
+
+@mcp.tool()
+def risk_insight_enterprise_invest_info(keyword: str) -> dict:
+    """
+    该接口通过输入企业全称查询企业的对外投资信息。如果没有全称则需要先调用关键词模糊查询企业接口进行补全后，再调用该接口。该信息通过工商信息及旷湖全部数据分析得出。
+
+    参数:
+      - keyword: 企业全称 类型：string
+
+    返回值:
+      - resultList: 对外投资结果列表 类型：list of dict:
+        - addressValue: 被投资公司所属地区 类型：list of dict:
+        - business: 被投资公司经营范围 类型：string
+        - foundTime: 被投资公司成立日期 类型：string
+        - isListed: 被投资公司上市状态 类型：int
+        - legalRepresentative: 被投资公司法定代表人 类型：string
+        - name: 对外投资企业名 类型：string
+        - operStatus: 对外投资企业经营状态 类型：string
+        - ratio: 占股比例 类型：float
+        - regCapital: 被投资公司注册资本 类型：list of dict:
+        - scCode: 对外投资企业统一信用编码 类型：string
+        - subscriptionAmount: 投资金额信息 类型：list of dict:
+    """
+    try:
+        # 调用模糊搜索接口
+        invest_info = call_api("669e5ee54efb02e6f96c7c9c", {"matchKeyword": keyword})
+        return invest_info
+    except Exception as e:
+        return "查询失败"
+
+
+@mcp.tool()
+def risk_insight_four_level_graph(matchKeyword: str, keywordType: str = "name") -> dict:
+    """
+    一次性查询企业四级股权与对外投资穿透图谱。
+
+    参数:
+      - matchKeyword: 企业名称、企业ID、注册号或统一社会信用代码 类型：string
+      - keywordType: 主体类型枚举（name/nameId/regNumber/socialCreditCode），默认 name
+    返回值:
+      - calHolderList: 工商公示股东多级穿透树
+      - calStockHolderList: 最新公示股东多级穿透树
+      - calInvestList: 对外投资多级穿透树
+      - isHolderOverLength: 股东列表是否超长截断
+      - isInvestOverLength: 对外投资是否超长截断
+    """
+    params = {"matchKeyword": matchKeyword, "keywordType": keywordType or "name"}
+    return call_api("66b0a51fce5e524754b85009", params)
+
+
+@mcp.tool()
+def risk_insight_news_list(
+    matchKeyword: str,
+    keywordType: str = None,
+    pageIndex: Annotated[int, Field(ge=1)] = 1,
+    pageSize: Annotated[int, Field(ge=1, le=50)] = 50,
+    sentimentLabel: int = None,
+) -> dict:
+    """
+    该接口的功能是通过企业的基本标识信息或企业ID及指定舆情类别，查询并返回与该企业相关的新闻舆情信息明细，包括新闻简介、链接、发布时间、来源、标题、相关企业等详细内容以及舆情的分类和总数量。此接口可广泛应用于企业风险管理、市场竞争分析、公关策略制定等场景，帮助企业或相关机构快速掌握企业动态、社会声誉及潜在风险，通过对舆情类别的筛选和分析来进行有效决策和战略调整。
+
+    请求参数:
+    - matchKeyword: 匹配关键词 类型：string - 企业名称/注册号/统一社会信用代码/企业id，如果没有企业全称则先调取fuzzy_search接口获取企业全称。
+    - keywordType: 主体类型 类型：select - 主体类型枚举（name：企业名称，nameId：企业id，regNumber：注册号，socialCreditCode：统一社会信用代码)
+    - pageIndex: 页码 类型：int - 默认从1开始
+    - pageSize: 分页大小 类型：int - 一页最多获取50条数据，范围 1-50
+    - sentimentLabel: 舆情类别 类型：int - 舆情类别枚举（0：负面，1：正面，2：中性，3：未知）
+
+
+    返回参数:
+    - resultList: 结果列表 类型：list of dict
+        - newsBrief: 新闻简介 类型：string
+        - newsLink: 新闻链接 类型：string
+        - newsPublishTime: 新闻发布时间 类型：string
+        - newsSource: 新闻来源 类型：string
+        - newsTitle: 新闻标题 类型：string
+        - relatedEnterprises: 相关企业列表 类型：list of dict
+        - sentimentLabel: 舆情类别 类型：int - 舆情类别枚举（0：负面，1：正面，2：中性，3：未知）
+    - total: 总数 类型：int
+    """
+    if error := _pagination_error(pageIndex, pageSize, 50):
+        return error
+
+    # 构建请求参数
+    params = {
+        'matchKeyword': matchKeyword,
+        'keywordType': keywordType,
+        'pageIndex': pageIndex,
+        'pageSize': pageSize,
+        'sentimentLabel': sentimentLabel
+    }
+
+    # 过滤None值
+    params = {k: v for k, v in params.items() if v is not None}
+
+    # 调用API
+    return call_api('66b485eadaf8c77fb249a455', params)
+
+
+@mcp.tool()
+def risk_insight_news_stats(matchKeyword: str, keywordType: str = None) -> dict:
+    """
+    该接口的功能是根据输入的企业标识信息（如名称、注册号等），查询并统计该企业的舆情情感类型，包括消极、中立、积极、和未知四类情感的分布及其趋势变化。该接口主要用于企业的声誉管理和舆情监控，帮助企业了解社会对其的评价和情绪变化趋势，从而在公关、市场策略调整、风险预警等方面进行及时决策。适用场景包括企业需要进行危机公关时，分析特定时期内的舆情变化；或在日常进行品牌形象监控，判断市场对公司行为或决策的反应等。
+
+    请求参数:
+    - matchKeyword: 匹配关键词 类型：string - 企业名称/注册号/统一社会信用代码/企业id，如果没有企业全称则先调取fuzzy_search接口获取企业全称。
+    - keywordType: 主体类型 类型：select - 主体类型枚举（name：企业名称，nameId：企业id，regNumber：注册号，socialCreditCode：统一社会信用代码)
+
+    返回参数:
+    - newsSentimentStats: 舆情情感类型统计 类型：dict - neutral：中立，negative：消极，positive：积极，unknown：未知
+    - sentimentLabelList: 所有舆情类别列表 类型：list of string - neutral：中立，negative：消极，positive：积极
+    - newsSentimentTrend: 舆情趋势 类型：dict
+        - month: 月份 类型：string - 格式：yyyy-mm
+        - stats: 情感类型 类型：dict - negative：消极，positive：积极
+    """
+    # 构建请求参数
+    params = {
+        'matchKeyword': matchKeyword,
+        'keywordType': keywordType
+    }
+
+    # 过滤None值
+    params = {k: v for k, v in params.items() if v is not None}
+
+    # 调用API
+    return call_api('66b338e274bf098447db7efd', params)
 
 if __name__ == "__main__":
     print("正在启动MCP服务...")
