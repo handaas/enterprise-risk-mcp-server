@@ -13,6 +13,10 @@
 - ⚖️ 司法案件信息查询
 - 🧾 企业欠税公告查询
 - ⚖️ 企业破产重整记录查询
+- 🌐 企业对外投资与子公司穿透查询
+- 🕸️ 企业四级股权与对外投资穿透图谱
+- 📰 企业新闻舆情明细按情感筛选查询
+- 📊 企业新闻舆情声量与情感趋势统计
 
 ## 环境要求
 
@@ -114,6 +118,28 @@ python server/mcp_server.py streamable-http
 
 
 ## 可用工具
+
+本服务共提供 **17 个工具**：
+
+| 序号 | 工具英文名 | 工具中文名 | 核心说明 |
+| ---: | --- | --- | --- |
+| 1 | `risk_insight_fuzzy_search` | 关键词查询企业 | 企业模糊查询工具： |
+| 2 | `risk_insight_serious_violations` | 严重违法 | 查询企业被列入严重违法失信企业名单的原因、决定机关与当前状态 |
+| 3 | `risk_insight_chattel_mortgage` | 动产抵押 | 查询企业机器设备、存货等动产抵押登记状态、担保金额与抵押权人 |
+| 4 | `risk_insight_court_hearings` | 开庭公告 | 查询企业作为原告或被告涉及的开庭公告案由、法院与开庭时间 |
+| 5 | `risk_insight_litigation_risk_profile` | 法律诉讼风险概况 | 汇总法院公告、立案、开庭、裁判文书、被执行人、失信与限高等诉讼风险记录 |
+| 6 | `risk_insight_court_announcements` | 法院公告 | 查询特定企业在法院公告中的相关信息，包括庭审地点、当事人、案由等细节，并以列表形式呈现 |
+| 7 | `risk_insight_intellectual_property_pledge` | 知识产权出质 | 检索并返回某企业的知识产权出质信息，包括出质数量、相关列表及详细信息，如出质人、质权人、登记期… |
+| 8 | `risk_insight_penalties` | 行政处罚 | 查询企业受到的监管行政处罚事由、处罚结果、决定机关与日期 |
+| 9 | `risk_insight_business_anomalies` | 经营异常 | 查询企业被列入及移出经营异常名录的原因、日期与作出决定机关 |
+| 10 | `risk_insight_consumption_restrictions` | 限制高消费 | 功能是查询特定企业或其负责人是否存在限制高消费的司法记录，输出结果包括立案时间、案号、执行法院… |
+| 11 | `enterprise_risk_insight_score` | 企业风险评分 | 传入企业全称来查询某一家企业风险评分以及风险等级，并且列出详细的评分情况，用于企业入驻风险审核… |
+| 12 | `risk_insight_tax_arrears` | 欠税公告 | 查询企业欠税公告记录，包括欠税税种、欠税余额、当前新发生欠税、发布税务机关、当前/历史状态与发… |
+| 13 | `risk_insight_bankruptcy` | 破产重整 | 查询企业破产重整记录（案件数量、破产重整明细、申请/被申请人、经办法院、管理人、公开日期） |
+| 14 | `risk_insight_enterprise_invest_info` | 对外投资 | 查询企业控股及参股子公司清单、持股比例、认缴金额与经营状态 |
+| 15 | `risk_insight_four_level_graph` | 企业四级图谱 | 一次性获取向上四级股东与向下四级对外投资结构，辅助关联关系排查 |
+| 16 | `risk_insight_news_list` | 新闻舆情明细 | 按正面、中性、负面情感标签分页检索企业新闻舆情原文摘要与来源 |
+| 17 | `risk_insight_news_stats` | 新闻舆情统计 | 统计企业正负面舆情占比、月度声量波动趋势及高频敏感议题标签 |
 
 ### 1. risk_insight_fuzzy_search
 **功能**: 企业关键词模糊查询
@@ -372,6 +398,62 @@ python server/mcp_server.py streamable-http
 
 **返回值**:
 - 企业破产重整案件统计及明细列表
+
+### 14. risk_insight_enterprise_invest_info
+**功能**: 对外投资
+
+查询企业对外投资信息，返回被投资企业名称、统一社会信用代码、持股比例、认缴出资额、法定代表人与经营状态，用于集团子公司归集与关联排查。
+
+**参数**:
+- `keyword` (必需): 企业全称
+
+**返回值**:
+- `total`: 对外投资企业总数
+- `resultList`: 对外投资列表（含被投资企业名称、持股比例、认缴金额、成立日期与经营状态等）
+
+### 15. risk_insight_four_level_graph
+**功能**: 企业四级图谱
+
+一次性查询企业向上四级股东（工商公示及最新公示）与向下四级对外投资穿透图谱，用于集团股权结构梳理与关联主体核查。
+
+**参数**:
+- `matchKeyword` (必需): 企业名称、企业ID、注册号或统一社会信用代码
+- `keywordType` (可选): 主体类型枚举（name/nameId/regNumber/socialCreditCode），默认 name
+
+**返回值**:
+- `calHolderList`: 工商公示股东多级穿透树
+- `calStockHolderList`: 最新公示股东多级穿透树
+- `calInvestList`: 对外投资多级穿透树
+- `isHolderOverLength` / `isInvestOverLength`: 列表是否超长截断标记
+
+### 16. risk_insight_news_list
+**功能**: 新闻舆情明细
+
+按企业标识与指定情感类别（负面/正面/中性）分页查询企业新闻舆情明细，返回新闻标题、简介、来源、发布时间、原文链接与关联企业。
+
+**参数**:
+- `matchKeyword` (必需): 匹配关键词 - 企业名称/注册号/统一社会信用代码/企业id，如果没有企业全称则先调取fuzzy_search接口获取企业全称。
+- `keywordType` (可选): 主体类型 - 主体类型枚举（name：企业名称，nameId：企业id，regNumber：注册号，socialCreditCode：统一社会信用代码)
+- `pageIndex` (可选): 页码 - 默认从1开始
+- `pageSize` (可选): 分页大小 - 一页最多获取50条数据，范围 1-50
+- `sentimentLabel` (可选): 舆情类别 - 舆情类别枚举（0：负面，1：正面，2：中性，3：未知）
+
+**返回值**:
+- `total`: 新闻舆情总数
+- `resultList`: 舆情明细列表（含 `newsTitle`、`newsBrief`、`newsSource`、`newsPublishTime`、`newsLink`、`sentimentLabel`、`relatedEnterprises` 等）
+
+### 17. risk_insight_news_stats
+**功能**: 新闻舆情统计
+
+查询企业新闻舆情统计概况，返回总声量、正面/中性/负面情感分布、时间维度舆情趋势与高频议题分类，用于量化评估声誉风险走势。
+
+**参数**:
+- `matchKeyword` (必需): 匹配关键词 - 企业名称/注册号/统一社会信用代码/企业id，如果没有企业全称则先调取fuzzy_search接口获取企业全称。
+- `keywordType` (可选): 主体类型 - 主体类型枚举（name：企业名称，nameId：企业id，regNumber：注册号，socialCreditCode：统一社会信用代码)
+
+**返回值**:
+- 新闻总声量及正面/中性/负面情感分布统计
+- 时间趋势统计与舆情主题标签分布
 
 ## 使用场景
 
